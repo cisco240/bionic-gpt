@@ -1,0 +1,112 @@
+# Do not expose this configuration to the internet. This is an
+# example configuration so that you can try out Bionic GPT.
+#
+# This is NOT a production configuration.
+services:
+
+  # Postgres pre-loaded with pgVector
+  # To connect outside docker `docker compose exec postgres psql -U postgres`
+  postgres:
+    image: ankane/pgvector
+    platform: linux/amd64
+    environment:
+      POSTGRES_PASSWORD: testpassword
+      POSTGRES_USER: postgres
+      POSTGRES_DB: keycloak
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Use by the Zero to Hero course.
+  postgres-mcp:
+    image: ghcr.io/bionic-gpt/bionicgpt-postgres-mcp:1.12.28
+    ports:
+      - "3080:8080"
+
+  # Use by the Zero to Hero course for CLI-backed workflows.
+  cli-gateway:
+    image: ghcr.io/bionic-gpt/bionicgpt-cli-gateway:1.12.28
+    ports:
+      - "3200:8080"
+
+  # Use by the Zero to Hero course for Office document workflows.
+  office-tools:
+    image: ${OFFICE_TOOLS_IMAGE:-ghcr.io/bionic-gpt/office-tools:latest}
+    ports:
+      - "3400:8080"
+
+  # Use by the Zero to Hero course.
+  doc-engine:
+    image: ghcr.io/xberg-io/xberg:1.0.14
+    ports:
+      - "3300:8000"
+
+  # Use by the Zero to Hero course to simulate enterprise APIs.
+  eval-mocks:
+    image: ghcr.io/bionic-gpt/bionicgpt-eval-mocks:1.12.28
+    ports:
+      - "3100:3100"
+    # For local eval mock development, run `just eval-mocks-spec`, then
+    # uncomment this volume to use the generated OpenAPI spec from this checkout
+    # instead of the spec baked into the image.
+    # volumes:
+    #   - ./eval-mocks/openapi/generated:/home/mockoon/data:ro
+
+  # Deterministic APIs for integration and agent evaluations.
+  integration-simulator:
+    image: ghcr.io/bionic-gpt/integration-simulator:1.12.28
+    ports:
+      - "8880:8080"
+
+  # Sets up our database tables
+  migrations:
+    image: ghcr.io/bionic-gpt/bionicgpt-db-migrations:1.12.28
+    platform: linux/amd64
+    environment:
+      DATABASE_URL: postgresql://postgres:testpassword@postgres:5432/bionic-gpt?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+  
+  # Parses documents into chunks and creates embeddings.
+  rag-engine:
+    image: ghcr.io/bionic-gpt/bionicgpt-rag-engine:1.12.28
+    platform: linux/amd64
+    environment:
+      APP_DATABASE_URL: postgresql://application_user:testpassword@postgres:5432/bionic-gpt?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+  
+  # Our axum server delivering our user interface
+  app:
+    image: ghcr.io/bionic-gpt/bionicgpt:1.12.28
+    platform: linux/amd64
+    environment:
+      DANGER_JWT_OVERRIDE: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJlbWFpbCI6ImpvaG5AYWNtZS5vcmcifQ.daYgeWqnpmtorlFKjb0sdRFDcPPWfow68KRZh3uUDhc
+      APP_DATABASE_URL: postgresql://application_user:testpassword@postgres:5432/bionic-gpt?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+    ports:
+      - "3000:7703"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Executes persisted scheduled tasks using the normal agent runtime.
+  cron:
+    image: ghcr.io/bionic-gpt/bionicgpt-cron:1.12.28
+    platform: linux/amd64
+    environment:
+      APP_DATABASE_URL: postgresql://application_user:testpassword@postgres:5432/bionic-gpt?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
